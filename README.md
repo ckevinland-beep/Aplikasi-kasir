@@ -56,6 +56,7 @@ cashier-app/
 | 01-08 | Materi dan checkpoint sebelumnya | Selesai |
 | 09 | Database Persistence menggunakan SQLite | Selesai |
 | 10 | CLI Application | Selesai |
+| 11 | Cart, Order, dan Transaction Processing | Selesai |
 
 ## Teknologi
 

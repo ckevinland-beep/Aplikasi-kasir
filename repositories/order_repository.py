@@ -1,3 +1,6 @@
+import sqlite3
+
+from models.order import Order
 from repositories.database import DATABASE_PATH, get_connection
 
 
@@ -8,55 +11,65 @@ class OrderRepository:
     def load(self):
         orders = []
 
-        with get_connection(self.path) as connection:
-            rows = connection.execute(
-                "SELECT order_id, total, status FROM orders"
-            ).fetchall()
-
-            for row in rows:
-                items = connection.execute(
+        try:
+            with get_connection(self.path) as connection:
+                rows = connection.execute(
                     """
-                    SELECT code, quantity
-                    FROM order_items
-                    WHERE order_id = ?
-                    """,
-                    (row["order_id"],),
+                    SELECT order_id, total, status
+                    FROM orders
+                    ORDER BY order_id
+                    """
                 ).fetchall()
 
-                orders.append(
-                    {
-                        "order_id": row["order_id"],
-                        "total": row["total"],
-                        "status": row["status"],
-                        "items": [
-                            {
-                                "code": item["code"],
-                                "quantity": item["quantity"],
-                            }
-                            for item in items
-                        ],
-                    }
-                )
+                for row in rows:
+                    items = connection.execute(
+                        """
+                        SELECT code, quantity
+                        FROM order_items
+                        WHERE order_id = ?
+                        """,
+                        (row["order_id"],),
+                    ).fetchall()
+
+                    orders.append(
+                        Order(
+                            row["order_id"],
+                            # Database menyimpan code dan quantity,
+                            # bukan object Product.
+                            [dict(item) for item in items],
+                            row["total"],
+                            row["status"],
+                        )
+                    )
+
+        except sqlite3.OperationalError:
+            return []
 
         return orders
 
     def save(self, order):
+        """Simpan satu order beserta seluruh itemnya.
+
+        Keduanya ditulis dalam satu transaksi: bila penulisan item gagal,
+        order-nya pun tidak jadi tersimpan. Tidak ada order tanpa item.
+        """
         with get_connection(self.path) as connection:
             connection.execute(
                 """
                 INSERT INTO orders (order_id, total, status)
                 VALUES (?, ?, ?)
                 """,
-                (order["order_id"], order["total"], order["status"]),
+                (order.order_id, order.total, order.status),
             )
 
-            for item in order["items"]:
+            # Order dari checkout berisi CartItem.
+            for item in order.items:
                 connection.execute(
                     """
                     INSERT INTO order_items (order_id, code, quantity)
                     VALUES (?, ?, ?)
                     """,
-                    (order["order_id"], item["code"], item["quantity"]),
+                    (order.order_id, item.product.code, item.quantity),
                 )
 
     def next_order_id(self):
