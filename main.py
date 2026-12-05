@@ -6,11 +6,16 @@ checkout, dan antrean order.
 
 from models.product_catalog import ProductCatalog
 from models.order import Order
+from repositories.database import DatabaseUnavailable
 from repositories.order_repository import OrderRepository
 from repositories.product_repository import ProductRepository
 from services.cart_service import Cart
 from services.order_queue import OrderQueue
-
+from utils.validators import (
+    parse_quantity,
+    validate_product_found,
+    validate_stock,
+)
 
 # ------------------------------------------------------------------
 # Minggu 11.1 - Menu
@@ -33,6 +38,19 @@ MENU = """
 
 def show_menu():
     print(MENU)
+    
+def read_input(prompt):
+    """Membaca input pengguna dan menangani pembatalan input."""
+    try:
+        value = input(prompt).strip()
+
+        if value == "\x04":
+            return None
+
+        return value
+
+    except EOFError:
+        return None
 
 
 # ------------------------------------------------------------------
@@ -64,7 +82,11 @@ def show_products(catalog):
 
 
 def search_product(catalog):
-    keyword = input("Kata kunci: ").strip()
+    keyword = read_input("Kata kunci: ")
+
+    if keyword is None:
+        print("Pencarian dibatalkan.")
+        return
 
     if not keyword:
         print("Kata kunci kosong.")
@@ -84,43 +106,49 @@ def search_product(catalog):
     print(f"\n{len(results)} hasil.")
 
 
+
 # ------------------------------------------------------------------
 # Minggu 11.2 - Keranjang belanja
 # ------------------------------------------------------------------
 
 def add_to_cart(catalog, cart):
-    code = input("Kode produk: ").strip()
-    product = catalog.get(code)
+    code = read_input("Kode produk: ")
 
-    if product is None:
-        print("Produk tidak ditemukan.")
+    if code is None:
+        print("Penambahan produk dibatalkan.")
         return
 
     try:
-        quantity = int(input("Jumlah: "))
-    except ValueError:
-        print("Jumlah harus berupa angka.")
-        return
+        product = validate_product_found(catalog.get(code), code)
 
-    if quantity <= 0:
-        print("Jumlah harus lebih dari 0.")
-        return
+        quantity_text = read_input("Jumlah: ")
 
-    # Hitung jumlah produk yang sudah ada di keranjang.
-    quantity_in_cart = sum(
-        item.quantity
-        for item in cart.items
-        if item.product.code == product.code
-    )
+        if quantity_text is None:
+            print("Penambahan produk dibatalkan.")
+            return
 
-    available_stock = product.stock - quantity_in_cart
+        quantity = parse_quantity(quantity_text)
 
-    if quantity > available_stock:
-        print(f"Stok tidak mencukupi. Stok tersedia: {available_stock}")
-        return
+        # Hitung jumlah produk yang sudah ada di keranjang.
+        quantity_in_cart = sum(
+            item.quantity
+            for item in cart.items
+            if item.product.code == product.code
+        )
 
-    cart.add(product, quantity)
-    print(f"{product.name} x{quantity} berhasil ditambahkan ke keranjang.")
+        # Validasi stok yang masih tersedia.
+        
+
+        validate_stock(product, quantity + quantity_in_cart)
+        
+        cart.add(product, quantity)
+        print(
+            f"{product.name} x{quantity} "
+            "berhasil ditambahkan ke keranjang."
+        )
+
+    except ValueError as error:
+        print(f"Error: {error}")
 
 
 def show_cart(cart):
@@ -224,6 +252,7 @@ def load_catalog(product_repository):
 # Minggu 11.5 - Loop utama
 # ------------------------------------------------------------------
 
+
 def main():
     product_repository = ProductRepository()
     order_repository = OrderRepository()
@@ -231,7 +260,13 @@ def main():
     cart = Cart()
     queue = OrderQueue()
 
-    catalog = load_catalog(product_repository)
+    try:
+        catalog = load_catalog(product_repository)
+
+    except DatabaseUnavailable as error:
+        print(f"Database tidak tersedia: {error}")
+        print("Jalankan lebih dulu: python -m scripts.init_db")
+        return
 
     if not catalog.all():
         print("Database kosong atau belum dibuat.")
@@ -241,36 +276,53 @@ def main():
     while True:
         show_menu()
 
-        try:
-            choice = input("Choose: ").strip()
-        except (EOFError, KeyboardInterrupt):
+        choice = read_input("Choose: ")
+
+        if choice is None:
             print("\nSampai jumpa.")
             return
 
-        if choice == "1":
-            show_products(catalog)
-        elif choice == "2":
-            search_product(catalog)
-        elif choice == "3":
-            add_to_cart(catalog, cart)
-        elif choice == "4":
-            show_cart(cart)
-        elif choice == "5":
-            checkout(
-                cart,
-                catalog,
-                product_repository,
-                order_repository,
-                queue,
-            )
-        elif choice == "6":
-            show_order_queue(order_repository)
-        elif choice == "0":
-            print("Sampai jumpa.")
-            return
-        else:
-            print(f"Pilihan '{choice}' tidak dikenal. Masukkan angka 0-6.")
+        try:
+            if choice == "1":
+                show_products(catalog)
 
+            elif choice == "2":
+                search_product(catalog)
+
+            elif choice == "3":
+                add_to_cart(catalog, cart)
+
+            elif choice == "4":
+                show_cart(cart)
+
+            elif choice == "5":
+                checkout(
+                    cart,
+                    catalog,
+                    product_repository,
+                    order_repository,
+                    queue,
+                )
+
+            elif choice == "6":
+                show_order_queue(order_repository)
+
+            elif choice == "0":
+                print("Sampai jumpa.")
+                return
+
+            else:
+                print(
+                    f"Pilihan '{choice}' tidak dikenal. "
+                    "Masukkan angka 0-6."
+                )
+
+        except DatabaseUnavailable as error:
+            print(f"\nDatabase tidak tersedia: {error}")
+            print("Jalankan lebih dulu: python -m scripts.init_db")
+
+        except (EOFError, KeyboardInterrupt):
+            print("\nOperasi dibatalkan.")
 
 if __name__ == "__main__":
     main()

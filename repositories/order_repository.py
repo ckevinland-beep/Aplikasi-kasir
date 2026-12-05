@@ -1,7 +1,11 @@
 import sqlite3
 
 from models.order import Order
-from repositories.database import DATABASE_PATH, get_connection
+from repositories.database import (
+    DATABASE_PATH,
+    DatabaseUnavailable,
+    get_connection,
+)
 
 
 class OrderRepository:
@@ -34,48 +38,59 @@ class OrderRepository:
                     orders.append(
                         Order(
                             row["order_id"],
-                            # Database menyimpan code dan quantity,
-                            # bukan object Product.
                             [dict(item) for item in items],
                             row["total"],
                             row["status"],
                         )
                     )
 
-        except sqlite3.OperationalError:
-            return []
+            return orders
 
-        return orders
+        except sqlite3.Error as error:
+            raise DatabaseUnavailable(
+                f"Gagal memuat order dari database: {error}"
+            ) from error
 
     def save(self, order):
-        """Simpan satu order beserta seluruh itemnya.
-
-        Keduanya ditulis dalam satu transaksi: bila penulisan item gagal,
-        order-nya pun tidak jadi tersimpan. Tidak ada order tanpa item.
-        """
-        with get_connection(self.path) as connection:
-            connection.execute(
-                """
-                INSERT INTO orders (order_id, total, status)
-                VALUES (?, ?, ?)
-                """,
-                (order.order_id, order.total, order.status),
-            )
-
-            # Order dari checkout berisi CartItem.
-            for item in order.items:
+        """Simpan satu order beserta seluruh itemnya."""
+        try:
+            with get_connection(self.path) as connection:
                 connection.execute(
                     """
-                    INSERT INTO order_items (order_id, code, quantity)
+                    INSERT INTO orders (order_id, total, status)
                     VALUES (?, ?, ?)
                     """,
-                    (order.order_id, item.product.code, item.quantity),
+                    (order.order_id, order.total, order.status),
                 )
 
-    def next_order_id(self):
-        with get_connection(self.path) as connection:
-            row = connection.execute(
-                "SELECT COUNT(*) AS n FROM orders"
-            ).fetchone()
+                for item in order.items:
+                    connection.execute(
+                        """
+                        INSERT INTO order_items (order_id, code, quantity)
+                        VALUES (?, ?, ?)
+                        """,
+                        (
+                            order.order_id,
+                            item.product.code,
+                            item.quantity,
+                        ),
+                    )
 
-        return f"ORD-{row['n'] + 1:03d}"
+        except sqlite3.Error as error:
+            raise DatabaseUnavailable(
+                f"Gagal menyimpan order ke database: {error}"
+            ) from error
+
+    def next_order_id(self):
+        try:
+            with get_connection(self.path) as connection:
+                row = connection.execute(
+                    "SELECT COUNT(*) AS n FROM orders"
+                ).fetchone()
+
+            return f"ORD-{row['n'] + 1:03d}"
+
+        except sqlite3.Error as error:
+            raise DatabaseUnavailable(
+                f"Gagal mengambil ID order: {error}"
+            ) from error
