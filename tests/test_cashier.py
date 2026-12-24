@@ -1,5 +1,7 @@
-"""Pengujian Simple Cashier - Minggu 12."""
 
+"""Pengujian Simple Cashier - Minggu 13."""
+
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from services.order_queue import OrderQueue
 from repositories.database import (
     DatabaseUnavailable,
     create_schema,
+    get_connection,
 )
 from repositories.product_repository import ProductRepository
 from repositories.order_repository import OrderRepository
@@ -216,6 +219,82 @@ def test_stock_kurang_error():
         pass
     else:
         raise AssertionError("Stok tidak cukup seharusnya error")
+
+
+def test_database_connection_ditutup_setelah_with():
+    with tempfile.TemporaryDirectory() as temp:
+        path = str(Path(temp) / "connection.db")
+
+        context = get_connection(path)
+
+        with context as connection:
+            connection.execute(
+                "CREATE TABLE test_connection (id INTEGER)"
+            )
+            connection.execute(
+                "INSERT INTO test_connection VALUES (1)"
+            )
+
+        try:
+            connection.execute("SELECT 1")
+        except sqlite3.ProgrammingError:
+            pass
+        else:
+            raise AssertionError("Koneksi seharusnya sudah ditutup")
+
+        check = sqlite3.connect(path)
+        try:
+            result = check.execute(
+                "SELECT COUNT(*) FROM test_connection"
+            ).fetchone()[0]
+
+            assert result == 1
+        finally:
+            check.close()
+
+
+def test_database_connection_rollback_dan_ditutup():
+    with tempfile.TemporaryDirectory() as temp:
+        path = str(Path(temp) / "rollback.db")
+
+        check = sqlite3.connect(path)
+        try:
+            check.execute(
+                "CREATE TABLE test_rollback (id INTEGER)"
+            )
+            check.commit()
+        finally:
+            check.close()
+
+        context = get_connection(path)
+
+        try:
+            with context as connection:
+                connection.execute(
+                    "INSERT INTO test_rollback VALUES (1)"
+                )
+                raise ValueError("Simulasi kegagalan transaksi")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Error seharusnya diteruskan")
+
+        try:
+            connection.execute("SELECT 1")
+        except sqlite3.ProgrammingError:
+            pass
+        else:
+            raise AssertionError("Koneksi seharusnya sudah ditutup")
+
+        check = sqlite3.connect(path)
+        try:
+            result = check.execute(
+                "SELECT COUNT(*) FROM test_rollback"
+            ).fetchone()[0]
+
+            assert result == 0
+        finally:
+            check.close()
 
 
 def main():
